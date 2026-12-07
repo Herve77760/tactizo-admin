@@ -510,7 +510,7 @@ async function renderDashboard(){
       <div style="cursor:pointer" title="Voir qui" onclick="voirJoueursRush(7)">${kpi(rs?rs.actifs:null, 'Joueurs Rush ▸', rs?cmp(rs.actifs, rs.actifs_prec):'')}</div>
       ${kpi(act7.joueurs_actifs, 'Joueurs Ligues', cmp(act7.joueurs_actifs, act7.joueurs_actifs_periode_precedente))}
       <div style="cursor:pointer" title="Voir qui" onclick="voirComptesActifs('7d')">${kpi(act7.utilisateurs_actifs, 'Comptes ayant ouvert l\'appli ▸')}</div>
-      ${kpi(act7.nouveaux_comptes, 'Nouveaux comptes')}
+      <div style="cursor:pointer" title="Voir qui" onclick="voirNouveauxInscrits('7d')">${kpi(act7.nouveaux_comptes, 'Nouveaux comptes ▸')}</div>
     </div>
     <div id="comptes-actifs-slot"></div>
     <div id="rush-joueurs-slot"></div>
@@ -1092,7 +1092,7 @@ async function renderUsage(){
       ${['today','7d','30d'].map(p=>`<button class="btn small ${usagePeriod===p?'primary':''}" onclick="setUsagePeriod('${p}')">${p==='today'?"Aujourd'hui":p==='7d'?'7 jours':'30 jours'}</button>`).join('')}
     </div>
     <div class="grid grid-2" style="margin-bottom:22px">
-      ${kpi(sum.nouveaux_comptes,'Nouveaux comptes')}
+      <div style="cursor:pointer" title="Voir qui" onclick="voirNouveauxInscrits(usagePeriod)">${kpi(sum.nouveaux_comptes,'Nouveaux comptes ▸')}</div>
       <div style="cursor:pointer" title="Voir qui" onclick="voirComptesActifs(usagePeriod)">${kpi(sum.utilisateurs_actifs,'Comptes ayant ouvert l\'appli ▸')}</div>
     </div>
     <div id="comptes-actifs-slot"></div>
@@ -1227,10 +1227,43 @@ async function voirComptesActifs(p){
       : `<tr><td colspan="4"><div class="empty">Personne sur cette période.</div></td></tr>`}</tbody></table></div>`;
 }
 
+// ⟦ADMIN-ACHATS⟧ 07/12 (Hervé) : derniers achats (Apple / Google / site) et nouveaux inscrits — lecture seule
+const CANAL_LIB = { apple:'🍎 Apple', google:'▶ Google', site:'🌐 Site' };
+function optLib(k){ if(k==='premium') return '⭐ Tactizo Premium'; if(k==='rushillimite') return '⚡ Rush illimité'; if(k==='stats') return '📊 Stats avancées';
+  return String(k||'?').split('+').map(o=>{ const c=OPTIONS_CATALOGUE.find(x=>x.opt===o); return c ? c.e+' '+c.nom : o; }).join(' + '); }
+function achatsHTML(a){
+  if(!Array.isArray(a)) return `<div class="faint">Liste indisponible : ${esc((a&&a.erreur)||'?')}</div>`;
+  if(!a.length) return `<div class="empty">Aucun achat pour l'instant.</div>`;
+  const tot=a.filter(x=>!x.rembourse).reduce((s,x)=>s+(Number(x.prix_centimes)||0),0)/100;
+  return `<table><thead><tr><th>Date</th><th>Joueur</th><th>Option</th><th>Canal</th><th>Prix</th><th></th></tr></thead><tbody>${a.map(x=>`<tr>
+      <td data-label="Date">${fmtDate(x.quand)}</td><td data-label="Joueur">${esc(x.pseudo||'?')}</td><td data-label="Option">${esc(optLib(x.opt))}</td>
+      <td data-label="Canal">${esc(CANAL_LIB[x.canal]||x.canal||'?')}</td>
+      <td data-label="Prix">${x.prix_centimes==null?'—':fmtEuro(x.prix_centimes/100)}${x.prix_type==='prix_public'?' <span class="faint">(prix public)</span>':''}</td>
+      <td>${x.rembourse?tag('r','remboursé'):''}</td></tr>`).join('')}
+    <tr><td colspan="4"><b>TOTAL</b> (${a.filter(x=>!x.rembourse).length} achat(s) non remboursé(s) de la liste)</td><td><b>${fmtEuro(tot)}</b></td><td></td></tr></tbody></table>
+    <div class="faint" style="margin-top:8px">Apple / Google : prix public TTC du catalogue (le montant réellement versé, après TVA et commission, est dans App Store Connect / Play Console / RevenueCat). Un rachat de la même option sur le même store remplace la ligne précédente. Site : montant encaissé par Stripe.</div>`;
+}
+async function voirNouveauxInscrits(p){
+  const slot=document.getElementById('comptes-actifs-slot'); if(!slot) return;
+  const cle='inscrits:'+p;
+  if(slot.dataset.ouvert===cle){ slot.innerHTML=''; slot.dataset.ouvert=''; return; }
+  slot.dataset.ouvert=cle; slot.innerHTML='<div class="card" style="margin-bottom:22px"><span class="spinner"></span> Chargement…</div>';
+  let l;
+  try{ l=(await rpc('admin_bo_nouveaux_inscrits',{p_jours:({today:1,'7d':7,'30d':30})[p]||7}))||[]; }
+  catch(e){ slot.innerHTML=`<div class="card" style="margin-bottom:22px"><div class="faint">Liste indisponible : ${esc(e.message||e)}</div></div>`; return; }
+  const titre={today:"aujourd'hui", '7d':'sur 7 jours', '30d':'sur 30 jours'}[p]||'';
+  const via={email:'e-mail', apple:'🍎 Apple', google:'Google'};
+  slot.innerHTML=`<div class="card" style="margin-bottom:22px;overflow-x:auto"><div class="section-title" style="margin-top:0">Nouveaux comptes ${titre} — ${l.length}</div>
+    <table><thead><tr><th>Inscrit le</th><th>Pseudo</th><th>Via</th><th>Appli</th><th>A acheté</th></tr></thead>
+    <tbody>${l.length ? l.map(x=>`<tr><td data-label="Inscrit le">${fmtDate(x.cree_le)}</td><td data-label="Pseudo">${esc(x.pseudo||'?')}</td><td data-label="Via">${esc(via[x.via]||x.via||'?')}</td><td data-label="Appli">${x.appli?'📱 oui':'—'}</td><td data-label="A acheté">${x.a_achete?tag('g','oui'):'—'}</td></tr>`).join('')
+      : `<tr><td colspan="5"><div class="empty">Personne sur cette période.</div></td></tr>`}</tbody></table></div>`;
+}
+
 // ================================================================== MONÉTISATION
 async function renderMonetisation(){
   loadingMain();
-  const m = await rpc('admin_bo_monetization_summary');
+  const [m, achats] = await Promise.all([rpc('admin_bo_monetization_summary'),
+    rpc('admin_bo_derniers_achats',{p_limite:50}).catch(e=>({erreur:String(e.message||e)}))]);   // ⟦ADMIN-ACHATS⟧ 07/12
   setMain(`
     <div id="topbar"><h1>Monétisation</h1></div>
     ${m.mode_test ? `<div id="health-banner" class="o"><div class="big">🧪 MODE TEST — les paiements réels sont désactivés (phase_test=true). Les joueurs obtiennent les options gratuitement.</div></div>` : `<div id="health-banner" class="g"><div class="big">Paiements réels actifs</div></div>`}
@@ -1256,10 +1289,8 @@ async function renderMonetisation(){
         : `<tr><td colspan="6"><div class="empty">Aucun code promo configuré.</div></td></tr>`}</tbody></table>
     </div>
 
-    <div class="section-title">Finance (production)</div>
-    <div class="card">
-      <div class="empty">CA, ventes, panier moyen, taux de conversion et répartition Stripe/RevenueCat s'afficheront ici automatiquement dès que les paiements réels seront activés. Aucune donnée fictive n'est affichée tant que <span class="mono">phase_test</span> reste actif.</div>
-    </div>
+    <div class="section-title">Derniers achats</div>
+    <div class="card" style="overflow-x:auto">${achatsHTML(achats)}</div>
   `);
 }
 
