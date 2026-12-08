@@ -527,6 +527,80 @@ async function renderDashboard(){
 }
 
 // 2026-10-05 — « Renouvelé » : avance l'échéance d'une période, après confirmation (journalisé côté serveur).
+// ⟦ADMIN-URGENCE⟧ début — 08/12/2026 (Hervé) : maintenance + version minimale depuis le site (mêmes règles que l'appli).
+const URG_PLATEFORME = { min_version_ios:'ios', min_version_android:'android' };
+let urgConfig = null, urgVersionEnLigne = null;
+function urgVerNum(v){ const p=String(v||'').replace(/^v/,'').split('.').map(n=>parseInt(n,10)||0); return (p[0]||0)*100000+(p[1]||0); }
+async function urgVersionCourante(){
+  if(urgVersionEnLigne) return urgVersionEnLigne;
+  try{ const m=await fetch('https://tactizo.com/maj/manifeste.json?nc='+Date.now(),{cache:'no-store'}).then(r=>r.json()); urgVersionEnLigne=m.version||null; }catch(e){}
+  return urgVersionEnLigne;
+}
+function urgNormalisee(brut, courante){
+  const m=String(brut||'').trim().match(/^v?(\d+)\.(\d+)$/i);
+  if(!m) return {err:'Format attendu : v8.515 (un point, puis 3 chiffres).'};
+  if(m[2].length!==3) return {err:'Le numéro après le point doit faire exactement 3 chiffres (ex. v8.515, pas 8.5150 ni 8.52).'};
+  const v='v'+(+m[1])+'.'+m[2];
+  if(!courante) return {err:'Version en ligne illisible (tactizo.com/maj/manifeste.json) : réessaie plus tard.'};
+  if(urgVerNum(v)>urgVerNum(courante)) return {err:`${v} est supérieure à la version en ligne (${courante}) : elle bloquerait toutes les apps.`};
+  if(+m[1]<1) return {err:'Version invalide.'};
+  return {v};
+}
+async function urgRecap(k, v){
+  const plat=URG_PLATEFORME[k], nom=plat==='ios'?'iOS':'Android';
+  let comptes='Nombre de comptes concernés indisponible.';
+  try{ const r=await rpc('admin_bo_comptes_bloques',{p_platform:plat,p_version:v});
+    const det=(r.par_version||[]).map(x=>`${x.version||'?'} × ${x.comptes}`).join(' · ');
+    comptes=`${r.bloques} compte(s) ${nom} actif(s) ces 14 derniers jours seraient bloqués sur ${r.actifs}${det?' ('+det+')':''}.`; }catch(e){}
+  return `Plateforme : ${nom}\nVersion minimale : ${v}\nBloquées : toutes les versions inférieures à ${v.slice(1)}\nPassent : ${v.slice(1)} et suivantes\n\n${comptes}`;
+}
+async function chargerUrgence(){
+  const slot=document.getElementById('urgence-slot'); if(!slot) return;
+  try{ const {data,error}=await db.from('app_config').select('k,actif,note').in('k',['maintenance','min_version_ios','min_version_android']); if(error) throw error; urgConfig=data||[]; }
+  catch(e){ slot.innerHTML=`<div class="card" style="margin-bottom:22px"><div class="faint">Interrupteurs d'urgence illisibles : ${esc(e.message||e)}</div></div>`; return; }
+  const courante=await urgVersionCourante();
+  const row=k=>urgConfig.find(r=>r.k===k)||{k,actif:false,note:''};
+  const mt=row('maintenance');
+  const ligneVersion=(k,lib)=>{ const r=row(k); return `<tr><td>${lib}</td>
+      <td data-label="État">${r.actif?tag('r','ACTIF — bloque sous '+(r.note||'?')):tag('g','désactivé')}</td>
+      <td data-label="Version">${esc(r.note||'—')}</td>
+      <td><button class="btn small" onclick="urgVersion('${k}')">Version…</button> <button class="btn small ${r.actif?'':'danger'}" onclick="urgBasculer('${k}')">${r.actif?'Désactiver':'Activer'}</button></td></tr>`; };
+  slot.innerHTML=`<div class="section-title">Interrupteurs d'urgence</div>
+    <div class="card" style="margin-bottom:22px">
+      <table><tbody>
+        <tr><td>🔧 Mode maintenance<div class="faint" style="font-size:12px">Actif = seul le compte admin peut jouer ; tous les autres voient l'écran de maintenance.</div></td>
+          <td data-label="État">${mt.actif?tag('r','ACTIF — jeu fermé'):tag('g','désactivé')}</td><td></td>
+          <td><button class="btn small ${mt.actif?'':'danger'}" onclick="urgBasculer('maintenance')">${mt.actif?'Rouvrir le jeu':'Fermer le jeu'}</button></td></tr>
+        ${ligneVersion('min_version_ios','📱 Version minimale iOS')}
+        ${ligneVersion('min_version_android','🤖 Version minimale Android')}
+      </tbody></table>
+      <div class="faint" style="margin-top:8px">Version en ligne : ${esc(courante||'?')}. Version minimale active = les appareils en dessous voient « Mise à jour nécessaire » au prochain lancement. Mêmes réglages que l'écran Admin de l'appli.</div>
+    </div>`;
+}
+async function urgBasculer(k){
+  const r=(urgConfig||[]).find(x=>x.k===k); if(!r){ toast('Réglage introuvable', false); return; }
+  if(k==='maintenance'){
+    if(!confirm(r.actif ? 'Rouvrir le jeu à tous les joueurs ?' : 'FERMER le jeu ?\n\nTous les joueurs (sauf toi) verront l\'écran de maintenance jusqu\'à ce que tu le rouvres.')) return;
+  } else if(!r.actif){
+    const n=urgNormalisee(r.note, await urgVersionCourante());
+    if(n.err){ toast('Activation impossible : '+n.err+' Enregistre d\'abord une version valide.', false); return; }
+    if(!confirm('Activer la version minimale ?\n\n'+(await urgRecap(k,n.v))+'\n\nCes comptes verront « Mise à jour nécessaire » à leur prochain lancement.')) return;
+  } else if(!confirm('Désactiver la version minimale ? Plus aucune version ne sera bloquée.')) return;
+  try{ const {error}=await db.from('app_config').update({actif:!r.actif}).eq('k',k); if(error) throw error; toast('Enregistré', true); }
+  catch(e){ toast('Configuration : '+(e.message||e), false); }
+  chargerUrgence();
+}
+async function urgVersion(k){
+  const r=(urgConfig||[]).find(x=>x.k===k)||{};
+  const courante=await urgVersionCourante();
+  const brut=prompt(`Version minimale exigée (format v8.515 ; en ligne : ${courante||'?'})`, r.note||''); if(!brut) return;
+  const n=urgNormalisee(brut, courante); if(n.err){ toast(n.err, false); return; }
+  if(!confirm('Enregistrer cette version ?\n\n'+(await urgRecap(k,n.v))+'\n\n'+(r.actif?'Le contrôle est ACTIF : la nouvelle valeur s\'applique au prochain lancement des apps.':'Le contrôle est désactivé : enregistrer ne bloque personne.'))) return;
+  try{ const {error}=await db.from('app_config').update({note:n.v}).eq('k',k); if(error) throw error; toast('Version enregistrée : '+n.v, true); }
+  catch(e){ toast('Configuration : '+(e.message||e), false); }
+  chargerUrgence();
+}
+// ⟦ADMIN-URGENCE⟧ fin
 async function echeanceRenouvelee(cle, libelle, date, perio){
   const pas={annuelle:'1 an', semestrielle:'6 mois', mensuelle:'1 mois'}[perio]||'?';
   if(!confirm(`Marquer « ${libelle} » comme renouvelé ?\n\nÉchéance actuelle : ${date}\nNouvelle échéance : + ${pas}`)) return;
@@ -1301,6 +1375,7 @@ async function renderSysteme(){
   const quota = s.api_odds_quota || {};
   setMain(`
     <div id="topbar"><h1>Système</h1></div>
+    <div id="urgence-slot"></div>
 
     <div class="section-title">Crons planifiés (pg_cron, en direct)</div>
     <div class="card" style="margin-bottom:22px">
@@ -1343,6 +1418,7 @@ async function renderSysteme(){
       <tbody>${s.signalements_recents.length? s.signalements_recents.map(r=>`<tr><td>#${r.num}</td><td data-label="Type">${esc(r.kind)}</td><td data-label="Statut">${esc(r.status)}</td><td data-label="Ligue">${esc(r.league_code||'—')}</td><td data-label="Version">${esc(r.app_version||'—')}</td><td data-label="Reçu">${fmtRel(r.created_at)}</td></tr>`).join(''):`<tr><td colspan="6"><div class="empty">Aucun signalement récent.</div></td></tr>`}</tbody></table>
     </div>
   `);
+  chargerUrgence();   // ⟦ADMIN-URGENCE⟧
 }
 
 // ================================================================== JOURNAL ADMIN
