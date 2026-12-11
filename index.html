@@ -402,7 +402,7 @@ async function render(){
 // ================================================================== DASHBOARD
 async function renderDashboard(){
   loadingMain();
-  const [health, act7] = await Promise.all([ rpc('admin_bo_health'), rpc('admin_bo_usage_summary',{p_period:'7d'}), chargerEcheancesAlertes(), chargerRushSante(7) ]);
+  const [health, act7] = await Promise.all([ rpc('admin_bo_health'), rpc('admin_bo_usage_summary',{p_period:'7d'}), chargerEcheancesAlertes(), chargerRushSante(7), chargerDefisDirects(7) ]);
   cache.health = health;
 
   // ---- verdict global ----
@@ -474,8 +474,9 @@ async function renderDashboard(){
         rs.catalogue_reel>0 ? `${rs.catalogue_reel} rencontre(s) Réel ouverte(s) · prochaine ${fmtDate(rs.prochaine_reel)}` : '⚠️ Aucune rencontre Réel ouverte',
         `${rs.en_cours} pari(s) Réel en cours · ${rs.joueurs_en_cours} joueur(s)`,
         rs.resultats_en_retard>0 ? `⚠️ ${rs.resultats_en_retard} rencontre(s) pas réglée(s) 8 h après le coup d'envoi` : 'Résultats à jour',
-        `Dernier ajout au catalogue : ${fmtRel(rs.dernier_ajout)}`
-      ] : [nd()])}
+        `Dernier ajout au catalogue : ${fmtRel(rs.dernier_ajout)}`,
+        defisDirectsLigne()
+      ].filter(x=>x!=null) : [nd()])}
       ${voyant('LIGUES', jeuLed, [
         `${jeu.ligues_en_preparation} en préparation · ${jeu.ligues_en_competition} en compétition`,
         jeu.ligues_bloquees.length? `${jeu.ligues_bloquees.length} bloquée(s) (verrou > 15 min)` : 'Aucune ligue bloquée',
@@ -617,6 +618,12 @@ const ECHEANCES_BLOQUANTES = ['domaine_tactizo_renouvellement', 'apple_signin_jw
 const ODDS_FORFAIT = 20000, ODDS_SEUIL_DIRECT = 6000, ODDS_SEUIL_COTES = 3000;
 let rushSante=null;   // admin_bo_rush_sante (absente → voyant gris, jamais d'écran cassé)
 async function chargerRushSante(j){ try{ rushSante=await rpc('admin_bo_rush_sante',{p_jours:j}); }catch(e){ rushSante=null; } return rushSante; }
+// ⟦DEFI-DIRECT⟧ 11/12 (Hervé : « alerte, sans blocage ») : défis Rush des 7 derniers jours (admin_bo_defis_directs ; absente → rien)
+let defisDirects=null;
+async function chargerDefisDirects(j){ try{ defisDirects=await rpc('admin_bo_defis_directs',{p_jours:j}); }catch(e){ defisDirects=null; } return defisDirects; }
+function defisDirectsLigne(){ const d=defisDirects; if(!d || !d.actif) return null;
+  const n=(d.alertes||[]).length, p=d.paires_repetees||0;
+  return (n||p ? '⚠️ ' : '') + `Défis : ${d.envoyes||0} envoyé(s), ${d.apparies||0} apparié(s) (7 j)` + (n ? ` · ${n} déséquilibré(s)` : '') + (p ? ` · ${p} paire(s) répétée(s)` : ''); }
 function rushDivLabel(n){ return n===1 ? 'Élite' : (n ? 'D'+n : '—'); }
 async function chargerEcheancesAlertes(){ try{ echeancesAlertes=(await rpc('admin_bo_echeances_alertes'))||[]; }catch(e){ echeancesAlertes=[]; } }
 function collectAlerts(h){
