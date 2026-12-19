@@ -760,17 +760,22 @@ const OPTIONS_CATALOGUE = [
   { opt:'rachat',        e:'🤝', nom:'Rachat de bonus' },
   { opt:'duel_live',     e:'⚡', nom:'Duel Live' },
   { opt:'stats',         e:'📊', nom:'Mes stats' },
+  { opt:'rushillimite',  e:'⚡', nom:'Rush illimité' },
 ];
 /* Sources réellement écrites par le code, relevées dans le dépôt le 2026-09-25 :
    admin (admin_bo_set_options) · stripe (stripe-webhook) · points (spend_points)
    · promo (redeem_promo_code) · test (bouton de test in-app).
    Une source inconnue est affichée telle quelle plutôt que traduite en « — » : mieux vaut une
    étiquette technique lisible qu'une information effacée. */
-const OPTIONS_SOURCES = { admin:'Admin', stripe:'Achat Stripe', points:'Points Tactizo', promo:'Code promo', test:'Test' };
+const OPTIONS_SOURCES = { admin:'Admin', stripe:'Achat Stripe', points:'Points Tactizo', promo:'Code promo', test:'Test',
+  apple:'Achat Apple', google:'Achat Google', apple_rembourse:'Apple (remboursé)', google_rembourse:'Google (remboursé)' };
+/* ⟦ADMIN-OFFRIR-OPTION⟧ 19/12 : un achat (Apple / Google / site, remboursé compris) ne se modifie JAMAIS ici ;
+   le serveur (admin_bo_offrir_option) le refuse de toute façon. */
+function optionEstAchat(src){ src=String(src||''); return src==='apple'||src==='google'||src==='stripe'||/_rembourse$/.test(src); }
 
 /* Rend le bloc « Options du compte ». LECTURE SEULE : aucun bouton d'activation ici — la
    modification reste dans « Actions administratives », plus bas, où elle est explicite. */
-function optionsCompteHTML(entitlements){
+function optionsCompteHTML(entitlements, userId){
   const parMo = {};
   (entitlements||[]).forEach(e=>{ if(e && e.opt) parMo[e.opt] = e; });
   // Catalogue d'abord, dans l'ordre Boutique ; puis les clés inconnues présentes en base.
@@ -781,7 +786,7 @@ function optionsCompteHTML(entitlements){
     const e = parMo[o.opt];
     if(!e) return `<tr><td>${o.e} ${esc(o.nom)}</td><td data-label="État">${tag('n','Inactive')}</td>`
                 + `<td data-label="Source" class="faint">—</td><td data-label="Activée le" class="faint">—</td>`
-                + `<td data-label="Expiration" class="faint">—</td></tr>`;
+                + `<td data-label="Expiration" class="faint">—</td>`+optionActionHTML(userId,o,null)+`</tr>`;
     // `expires_at` nul = option PERMANENTE (c'est la convention de la table, pas une absence de
     // donnée) ; une date déjà passée = option expirée, qui doit se voir comme telle et non rester
     // verte : la ligne existe encore en base, seul le temps l'a invalidée.
@@ -792,14 +797,23 @@ function optionsCompteHTML(entitlements){
     return `<tr><td>${o.e} ${esc(o.nom)}</td><td data-label="État">${etat}</td>`
          + `<td data-label="Source">${esc(src)}</td>`
          + `<td data-label="Activée le">${e.created_at?fmtDate(e.created_at):'<span class="faint">—</span>'}</td>`
-         + `<td data-label="Expiration">${perm?'<span class="faint">Permanente</span>':fmtDate(e.expires_at)}</td></tr>`;
+         + `<td data-label="Expiration">${perm?'<span class="faint">Permanente</span>':fmtDate(e.expires_at)}</td>`+optionActionHTML(userId,o,e)+`</tr>`;
   }).join('');
   const nbActives = OPTIONS_CATALOGUE.concat(inconnues).filter(o=>{
     const e=parMo[o.opt]; return e && (!e.expires_at || new Date(e.expires_at) > new Date()); }).length;
   return `<div class="section-title">Options du compte</div>
-    <div class="faint" style="margin-bottom:8px">${nbActives} option(s) active(s) sur ${OPTIONS_CATALOGUE.length+inconnues.length}. Lecture seule — la modification se fait plus bas, dans « Actions administratives ».</div>
-    <table><thead><tr><th>Option</th><th>État</th><th>Source</th><th>Activée le</th><th>Expiration</th></tr></thead>
+    <div class="faint" style="margin-bottom:8px">${nbActives} option(s) active(s) sur ${OPTIONS_CATALOGUE.length+inconnues.length}. 🎁 Offrir = 365 jours à partir d'aujourd'hui. Les achats ne sont jamais modifiés ici.</div>
+    <table><thead><tr><th>Option</th><th>État</th><th>Source</th><th>Activée le</th><th>Expiration</th><th>Action</th></tr></thead>
     <tbody>${lignes}</tbody></table>`;
+}
+
+function optionActionHTML(userId, o, e){
+  if(!userId) return '<td></td>';
+  if(e && optionEstAchat(e.source)) return `<td data-label="Action" class="faint">Achat — non modifiable</td>`;
+  const active = e && (!e.expires_at || new Date(e.expires_at) > new Date());
+  const offrir = `<button class="btn small" onclick="actionOffrirOption('${userId}','${esc(o.opt)}',true,'${esc(o.e+' '+o.nom)}')">🎁 ${active?'Prolonger 365 j':'Offrir 365 j'}</button>`;
+  const retirer = active ? ` <button class="btn small danger" onclick="actionOffrirOption('${userId}','${esc(o.opt)}',false,'${esc(o.e+' '+o.nom)}')">Retirer</button>` : '';
+  return `<td data-label="Action">${offrir}${retirer}</td>`;
 }
 
 /* Libellé de plateforme, commun à la liste et à la fiche — une seule source, sinon les deux
@@ -931,7 +945,7 @@ async function openPlayer(userId){
       <tbody>${d.ligues.length? d.ligues.map(l=>`<tr><td>${esc(l.league_name)} (${esc(l.league_code)})</td><td data-label="Statut">${esc(l.league_status)}</td><td data-label="Capital">${fmtEuro(l.capital)}</td><td data-label="Points">${l.points}</td></tr>`).join('')
         : `<tr><td colspan="4" class="faint">Aucune ligue rejointe.</td></tr>`}</tbody></table>
 
-      ${optionsCompteHTML(d.entitlements)}
+      ${optionsCompteHTML(d.entitlements, c.user_id)}
 
       <div class="section-title">Points Tactizo</div>
       <div class="hstack">${kpi(d.points.solde,'Solde')}${kpi(d.points.en_validation,'En validation')}${kpi(d.points.geles,'Gelés')}</div>
@@ -945,7 +959,6 @@ async function openPlayer(userId){
       <div class="hstack">
         <button class="btn" onclick="actionSetBlocked('${c.user_id}', ${!c.banned})">${c.banned?'Débannir':'Bannir'}</button>
         <button class="btn" onclick="actionSetPassword('${c.user_id}')">Réinitialiser le mot de passe</button>
-        <button class="btn" onclick="actionSetOptions('${c.user_id}', ${esc(JSON.stringify((d.entitlements||[]).map(e=>e.opt)))})">Modifier les entitlements</button>
         <button class="btn" onclick="actionAdjustPoints('${esc(c.email)}')">Ajuster les Points</button>
         <button class="btn" onclick="actionSetAnalyticsExcluded('${c.user_id}', ${!c.is_analytics_excluded})">${c.is_analytics_excluded?'Réintégrer aux analytics':'Exclure des analytics'}</button>
         <button class="btn danger" onclick="actionDeleteUser('${c.user_id}','${esc(c.email)}')">Supprimer le compte</button>
@@ -1755,6 +1768,16 @@ function actionSetOptions(userId, current){
     const opts = v.opts.split(',').map(s=>s.trim()).filter(Boolean);
     await rpc('admin_bo_set_options', {p_admin_id:ME.id, p_admin_password:pass, p_target_id:userId, p_options:opts, p_reason:reason});
     toast('Entitlements mis à jour.', true); openPlayer(userId);
+  });
+}
+function actionOffrirOption(userId, opt, offrir, nom){
+  const fin = new Date(Date.now()+365*864e5);
+  askAdminAction(offrir ? ('Offrir '+nom+' jusqu\'au '+fin.toLocaleDateString('fr-FR')) : ('Retirer '+nom+' (option offerte)'), [], async (v,pass,reason)=>{
+    const r = await rpc('admin_bo_offrir_option', {p_admin_id:ME.id, p_admin_password:pass, p_target_id:userId, p_opt:opt, p_offrir:offrir, p_reason:reason});
+    if(r && r.ok===false){
+      throw new Error(r.code==='achat' ? 'cette option vient d\'un achat ('+(OPTIONS_SOURCES[r.source]||r.source)+') : elle n\'est pas modifiable ici.' : 'option refusée ('+r.code+').');
+    }
+    toast(offrir ? (nom+' offerte jusqu\'au '+fin.toLocaleDateString('fr-FR')+'.') : (nom+' retirée.'), true); openPlayer(userId);
   });
 }
 function actionAdjustPoints(email){
