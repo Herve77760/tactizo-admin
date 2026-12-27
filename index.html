@@ -1178,10 +1178,21 @@ function actionDeleteLeague(){
 
 // ================================================================== USAGE
 let usagePeriod='7d';
+/* ⟦ADMIN-PARCOURS⟧ 27/12/2026 : où les invités s'arrêtent (admin_bo_parcours : totaux par jour, aucune donnée sur les personnes ; absente → rien) */
+function blocParcours(p){
+  if(!p) return '';
+  const E=p.etapes||[], n=(e,t)=>E.filter(x=>x.etape===e && (!t || x.type===t)).reduce((a,x)=>a+(+x.n||0),0);
+  const T=[['challenge','Challenge'],['ligue','Ligue'],['defi','Défi'],['ami','Parrainage'],['aucun','Sans invitation']];
+  const C=[['page','Page ouverte'],['telecharger','Télécharger'],['web','Jouer sur le web'],['appli',"A déjà l'appli"],['reconnue','Invitation reconnue'],['compte','Compte créé']];
+  return `<div class="section-title">Parcours des invités</div>
+    <div class="grid grid-3" style="margin-bottom:12px">${kpi(p.comptes,'Comptes créés')}${kpi(p.joueurs,'… dont ont joué')}${kpi(p.premier_duel,'… dont un duel Rush')}</div>
+    <div class="card" style="margin-bottom:22px;overflow-x:auto"><table class="plain"><thead><tr><th>Lien</th>${C.map(c=>`<th>${c[1]}</th>`).join('')}</tr></thead>
+      <tbody>${T.map(t=>`<tr><td>${t[1]}</td>${C.map(c=>`<td>${n(c[0],t[0])}</td>`).join('')}</tr>`).join('')}<tr><td><b>Total</b></td>${C.map(c=>`<td><b>${n(c[0])}</b></td>`).join('')}</tr></tbody></table>
+      <div class="faint" style="margin-top:8px">Totaux anonymes, comptés depuis le 27/12/2026.</div></div>`; }
 async function renderUsage(){
   loadingMain();
   const [sum, det, rsu] = await Promise.all([ rpc('admin_bo_usage_summary',{p_period:usagePeriod}), rpc('admin_bo_usage_detail'), chargerRushSante(usagePeriod==='today'?1:usagePeriod==='30d'?30:7) ]);
-  const ret = await rpc('admin_bo_retention');
+  const [ret, prc] = await Promise.all([ rpc('admin_bo_retention'), rpc('admin_bo_parcours',{p_jours:usagePeriod==='today'?1:usagePeriod==='30d'?30:7}).catch(()=>null) ]);
   setMain(`
     <div id="topbar"><h1>Usage</h1></div>
     <div class="hstack" style="margin-bottom:16px">
@@ -1212,6 +1223,7 @@ async function renderUsage(){
     <div class="faint" style="margin-bottom:16px">${esc(sum.ligues_definition||'')}</div>
     <div class="faint" style="margin-bottom:22px">Nouveaux comptes : comptes Tactizo créés pendant la période. Comptes ayant ouvert l'appli : horodaté par le serveur à chaque ouverture (web et mobile 8.557+), pas la dernière authentification. Joueurs Rush : ont validé au moins un duel (Joueur IA exclu). Joueurs Ligues : ont soumis au moins un pronostic. Comptes techniques/démo/reviewer exclus de tous ces chiffres.</div>
 
+    ${blocParcours(prc)}
     <div class="section-title">Engagement / rétention</div>
     <div class="card" style="margin-bottom:22px">
       <div class="faint" style="margin-bottom:10px">${esc(ret.definition_inactif)}</div>
