@@ -268,6 +268,7 @@ textarea{resize:vertical;min-height:64px}
     <a class="navlink" data-view="dashboard">🏠 Dashboard</a>
     <a class="navlink" data-view="rushtb">⚡ Rush — tableau de bord</a>
     <a class="navlink" data-view="rush">⚡ Rush — neutralisation</a>
+    <a class="navlink" data-view="challenges">🏁 Challenges</a>
     <a class="navlink" data-view="joueurs">👥 Joueurs</a>
     <a class="navlink" data-view="ligues">🏆 Ligues</a>
     <a class="navlink" data-view="usage">📊 Usage</a>
@@ -391,6 +392,7 @@ async function render(){
     else if(VIEW==='monetisation') await renderMonetisation();
     else if(VIEW==='systeme') await renderSysteme();
     else if(VIEW==='journal') await renderJournal();
+    else if(VIEW==='challenges') await renderChallenges();
     else if(VIEW==='rushtb') await renderRushTableau();
     else if(VIEW==='rush') await renderRush();
     else await renderDashboard();
@@ -1439,6 +1441,29 @@ async function renderSysteme(){
     </div>
   `);
   chargerUrgence();   // ⟦ADMIN-URGENCE⟧
+}
+
+// ================================================================== ⟦ADMIN-CHALLENGES⟧ 27/12/2026 (Hervé) : Challenges Rush, signalés en tête
+const CH_MOTIFS={choquant:'Nom ou message choquant', arnaque:'Arnaque', autre:'Autre'};
+async function renderChallenges(){
+  loadingMain();
+  const d=await rpc('admin_bo_challenges',{}), L=d.liste||[], sig=L.filter(c=>(c.signalements||[]).length), jour=x=>x?new Date(x).toLocaleDateString('fr-FR',{timeZone:'Europe/Paris',day:'numeric',month:'short'}):'—';
+  const act=(c,a,l,cl)=>`<button class="btn small ${cl||''}" onclick="challengeModerer('${esc(c.id)}','${a}')">${l}</button>`;
+  const ligne=c=>{ const s=c.signalements||[]; return `<tr><td><b>${esc(c.nom)}</b>${c.message?`<div class="faint">🎁 ${esc(c.message)}</div>`:''}<div class="faint mono">${esc(c.code)}</div></td>
+    <td data-label="Créateur">${esc(c.createur)}</td><td data-label="Période">${jour(c.debut)} → ${jour(new Date(c.fin)-1000)}</td><td data-label="Joueurs">${fmtNum(c.membres)}</td>
+    <td data-label="Signalé">${s.length?s.map(x=>`<div>${tag('r',CH_MOTIFS[x.motif]||x.motif)} <span class="faint">par ${esc(x.par)}, ${fmtRel(x.at)}</span></div>`).join(''):'<span class="faint">non</span>'}</td>
+    <td>${s.length?act(c,'ignorer','Ignorer'):''} ${act(c,'effacer','Effacer le texte')} ${act(c,'supprimer','Supprimer')}</td></tr>`; };
+  const table=(R,vide)=>`<div class="card" style="margin-bottom:22px"><table><thead><tr><th>Challenge</th><th>Créateur</th><th>Période</th><th>Joueurs</th><th>Signalé</th><th></th></tr></thead><tbody>${R.length?R.map(ligne).join(''):`<tr><td colspan="6" class="empty">${vide}</td></tr>`}</tbody></table></div>`;
+  setMain(`<div id="topbar"><h1>Challenges Rush</h1><div class="faint">Le créateur n'est jamais prévenu d'un signalement</div></div>
+    <div class="grid grid-3" style="margin-bottom:22px">${kpi(d.actifs,'Challenges en cours ou à venir')}${kpi(d.joueurs,'Joueurs inscrits')}${kpi(sig.length,'Signalés à traiter')}</div>
+    <div class="section-title">🚩 Signalés</div>${table(sig,'Aucun signalement à traiter.')}
+    <div class="section-title">Les 50 derniers</div>${table(L.filter(c=>!(c.signalements||[]).length),'Aucun autre challenge.')}`);
+}
+async function challengeModerer(id, action){
+  const q={ignorer:'Classer ce signalement sans rien changer ?', effacer:'Effacer le nom et le message de ce challenge ?\n\nIl s\'appellera « Challenge » ; le classement continue.', supprimer:'Supprimer ce challenge pour tous ses joueurs ?\n\nLeurs duels et leurs points Rush ne changent pas.'}[action];
+  if(!confirm(q)) return;
+  try{ await rpc('admin_bo_challenge_moderer',{p_id:id,p_action:action}); toast('Fait', true); await renderChallenges(); }
+  catch(e){ toast('Challenge : '+(e.message||e), false); }
 }
 
 // ================================================================== JOURNAL ADMIN
