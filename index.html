@@ -775,6 +775,18 @@ const OPTIONS_SOURCES = { admin:'Admin', stripe:'Achat Stripe', points:'Points T
    le serveur (admin_bo_offrir_option) le refuse de toute façon. */
 function optionEstAchat(src){ src=String(src||''); return src==='apple'||src==='google'||src==='stripe'||/_rembourse$/.test(src); }
 
+/* ⟦ADMIN-OFFRIR-PREMIUM⟧ 29/12 : Tactizo Premium = ces 6 options (mêmes clés que la Boutique et le webhook d'achat) ; Rush illimité est inclus
+   d'office quand les 6 sont actives (règle du serveur, rush_a_rush_illimite). */
+const PREMIUM_OPTIONS = ['ia','bonuscomplets','treve','rachat','duel_live','stats'];
+function premiumHTML(parMo, userId){
+  const vaut = e => e && (!e.expires_at || new Date(e.expires_at) > new Date());
+  const complet = PREMIUM_OPTIONS.every(k=>vaut(parMo[k]));
+  const fins = PREMIUM_OPTIONS.map(k=>parMo[k] && parMo[k].expires_at).filter(Boolean).sort((a,b)=>new Date(a)-new Date(b));
+  return `<div id="premiumBloc" class="hstack" style="justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding:10px 12px;border:1px solid #c9a23a;border-radius:10px">
+    <div><b>👑 Tactizo Premium</b> ${complet ? tag('g','Actif')+(fins.length?' <span class="faint">jusqu\'au '+fmtDate(fins[0])+'</span>':'') : tag('n','Inactif')}<div class="faint">Le pack complet : les 6 options + Rush illimité.</div></div>
+    ${userId?`<button class="btn small" id="btnOffrirPremium" onclick="actionOffrirPremium('${userId}')">🎁 ${complet?'Prolonger 365 j':'Offrir 365 j'}</button>`:''}</div>`;
+}
+
 /* Rend le bloc « Options du compte ». LECTURE SEULE : aucun bouton d'activation ici — la
    modification reste dans « Actions administratives », plus bas, où elle est explicite. */
 function optionsCompteHTML(entitlements, userId){
@@ -805,6 +817,7 @@ function optionsCompteHTML(entitlements, userId){
     const e=parMo[o.opt]; return e && (!e.expires_at || new Date(e.expires_at) > new Date()); }).length;
   return `<div class="section-title">Options du compte</div>
     <div class="faint" style="margin-bottom:8px">${nbActives} option(s) active(s) sur ${OPTIONS_CATALOGUE.length+inconnues.length}. 🎁 Offrir = 365 jours à partir d'aujourd'hui. Les achats ne sont jamais modifiés ici.</div>
+    ${premiumHTML(parMo, userId)}
     <table><thead><tr><th>Option</th><th>État</th><th>Source</th><th>Activée le</th><th>Expiration</th><th>Action</th></tr></thead>
     <tbody>${lignes}</tbody></table>`;
 }
@@ -1805,6 +1818,22 @@ function actionSetOptions(userId, current){
     const opts = v.opts.split(',').map(s=>s.trim()).filter(Boolean);
     await rpc('admin_bo_set_options', {p_admin_id:ME.id, p_admin_password:pass, p_target_id:userId, p_options:opts, p_reason:reason});
     toast('Entitlements mis à jour.', true); openPlayer(userId);
+  });
+}
+/* ⟦ADMIN-OFFRIR-PREMIUM⟧ 29/12 : une confirmation, 6 appels ; une option achetée est laissée telle quelle ; un arrêt au milieu est dit clairement
+   (recommencer est sans danger : la date repart du jour même). */
+function actionOffrirPremium(userId){
+  const fin = new Date(Date.now()+365*864e5).toLocaleDateString('fr-FR');
+  askAdminAction('Offrir 👑 Tactizo Premium (pack complet) jusqu\'au '+fin, [], async (v,pass,reason)=>{
+    const faits=[], achats=[];
+    for(const opt of PREMIUM_OPTIONS){
+      let r;
+      try{ r = await rpc('admin_bo_offrir_option', {p_admin_id:ME.id, p_admin_password:pass, p_target_id:userId, p_opt:opt, p_offrir:true, p_reason:reason||'Tactizo Premium offert'}); }
+      catch(e){ throw new Error((faits.length ? faits.length+' option(s) sur 6 offertes, puis arrêt — recommence : ' : '')+(e.message||e)); }
+      if(r && r.ok===false){ if(r.code==='achat') achats.push(opt); else throw new Error('option refusée ('+r.code+').'); }
+      else faits.push(opt);
+    }
+    toast('👑 Tactizo Premium offert jusqu\'au '+fin+'.'+(achats.length?' '+achats.length+' option(s) déjà achetée(s) : gardée(s) telle(s) quelle(s).':''), true); openPlayer(userId);
   });
 }
 function actionOffrirOption(userId, opt, offrir, nom){
