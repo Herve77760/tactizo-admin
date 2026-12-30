@@ -681,15 +681,23 @@ function cmp(now, prev){
 
 // ================================================================== JOUEURS
 let joueursPage=1, joueursQuery='';
+/* ⟦ADMIN-IDENTITE⟧ 30/12 (Hervé : « voir le nom que le joueur s'est mis ») — pseudo, nom donné par Apple / Google et challenges, lus à part
+   (admin_bo_joueurs_identite) : lecture en panne → la liste reste là, avec l'e-mail seul comme avant. */
+async function chargerIdentites(ids){ if(!ids.length) return {}; try{ return (await rpc('admin_bo_joueurs_identite', {p_ids:ids})) || {}; }catch(e){ return {}; } }
+function joueurHTML(i, email){ const p=(i&&i.pseudo)||'', sous=x=>`<span class="faint" style="display:block;font-weight:400;font-size:12.5px;overflow-wrap:anywhere">${esc(x)}</span>`;
+  return p ? esc(p)+(i.nom && i.nom!==p ? sous(i.nom) : '')+sous(email||'') : esc(email)+(i&&i.nom ? sous(i.nom) : ''); }
+function chNomFr(n){ const m=/^(.+) · (January challenge)$/.exec(n||''); return m ? m[1] : (n||'?'); }
+function challengesHTML(i){ const l=((i&&i.challenges)||[]); return l.length ? l.map(c=>`<div>🏆 ${esc(chNomFr(c.nom))}${c.fini?' <span class="faint">(terminé)</span>':''}</div>`).join('') : '<span class="faint">Aucun</span>'; }
 async function renderJoueurs(){
   loadingMain();
   const [res, rsj] = await Promise.all([ rpc('admin_bo_players_search', {p_query: joueursQuery||null, p_page: joueursPage, p_page_size: 25}), chargerRushSante(7) ]);
   const RJ={}; ((rsj && rsj.joueurs) || []).forEach(x=>{ RJ[x.user_id]=x; });   // ⟦ADMIN-REFONTE-0911⟧ colonne Rush
+  const ID = await chargerIdentites(res.rows.map(r=>r.user_id));
   const totalPages = Math.max(1, Math.ceil(res.total/res.page_size));
   setMain(`
     <div id="topbar"><h1>Joueurs</h1><div class="faint">${res.total} compte(s)</div></div>
     <div class="card" style="margin-bottom:16px">
-      <div class="row"><input type="text" id="j-search" placeholder="Rechercher par pseudo, email ou UID…" value="${esc(joueursQuery)}" style="max-width:360px">
+      <div class="row"><input type="text" id="j-search" placeholder="Rechercher par pseudo, nom, email ou UID…" value="${esc(joueursQuery)}" style="max-width:360px">
       <button class="btn" id="j-search-btn">Rechercher</button></div>
     </div>
     <div class="card" id="joueurs-liste">
@@ -715,10 +723,11 @@ async function renderJoueurs(){
              dans la métadonnée `name` du compte, qui garde le nom de création — un compte créé par
              une personne et utilisé par une autre y porte encore le nom du créateur. Le back-office
              a toujours eu raison de s'appuyer sur l'EMAIL. */''}
-      <table><thead><tr><th>Email</th><th>Rush</th><th>Ligue(s)</th><th>Plateforme</th><th>Version</th><th>Build</th><th>Dernière activité</th><th>Dernière connexion</th><th>Statut</th></tr></thead>
+      <table><thead><tr><th>Joueur</th><th>Challenge</th><th>Rush</th><th>Ligue(s)</th><th>Plateforme</th><th>Version</th><th>Build</th><th>Dernière activité</th><th>Dernière connexion</th><th>Statut</th></tr></thead>
       <tbody>${res.rows.length? res.rows.map(r=>`
         <tr class="clickable" tabindex="0" role="button" aria-label="Ouvrir la fiche de ${esc(r.email)}" onclick="openPlayer('${r.user_id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPlayer('${r.user_id}');}" title="Ouvrir la fiche détaillée">
-          <td><span class="lien-fiche">${esc(r.email)}</span></td>
+          <td><span class="lien-fiche">${joueurHTML(ID[r.user_id], r.email)}</span></td>
+          <td data-label="Challenge"><div>${ID[r.user_id]?challengesHTML(ID[r.user_id]):'<span class="faint">—</span>'}</div></td>
           <td data-label="Rush">${RJ[r.user_id] ? `${rushDivLabel(RJ[r.user_id].division)} · ${fmtRel(RJ[r.user_id].dernier_pari)}` : '<span class="faint">—</span>'}</td>
           <td data-label="Ligue(s)">${ligueActivesCell(r.ligues)}</td>
           <td data-label="Plateforme">${platLabel(r.last_platform)}</td>
@@ -727,7 +736,7 @@ async function renderJoueurs(){
           <td data-label="Dernière activité">${fmtRel(r.last_active_at)}</td>
           <td data-label="Dernière connexion">${fmtRel(r.last_sign_in_at)}</td>
           <td data-label="Statut">${r.banned? tag('r','Banni') : tag('g','Actif')}</td>
-        </tr>`).join('') : `<tr><td colspan="9"><div class="empty">Aucun compte ne correspond.</div></td></tr>`}
+        </tr>`).join('') : `<tr><td colspan="10"><div class="empty">Aucun compte ne correspond.</div></td></tr>`}
       </tbody></table>
       <div class="faint" style="margin:10px 0 4px">
         <b>Dernière connexion</b> : dernière authentification Supabase. Une session reste ouverte plusieurs
@@ -934,7 +943,7 @@ document.addEventListener('keydown', e=>{
 async function openPlayer(userId){
   const slot = document.getElementById('player-detail-slot');
   slot.innerHTML = `<div class="empty"><span class="spinner"></span> Chargement de la fiche…</div>`;
-  let d;
+  let d; const idP = chargerIdentites([userId]);
   // ⚠️ UNE ERREUR DOIT SE VOIR, ELLE AUSSI. Sans ce try, une RPC en échec laissait le spinner
   // tourner indéfiniment, sept écrans plus bas — indiscernable d'un clic qui n'a rien fait.
   try{ d = await rpc('admin_bo_player_detail', {p_user_id:userId}); }
@@ -945,15 +954,19 @@ async function openPlayer(userId){
       <div class="err-msg" style="margin-top:10px">Impossible de charger cette fiche : ${esc(e && e.message ? e.message : String(e))}</div></div>`;
     ouvrirFiche(slot,'player-detail-slot','joueurs-liste'); return;
   }
-  const c = d.compte;
+  const c = d.compte, ident = (await idP)[userId] || {};
   slot.innerHTML = `
     <div class="card" style="margin-top:16px">
       ${/* Bouton EN TÊTE de fiche : sur mobile, la fiche s'ouvre en bas d'une très longue liste —
             sans lui on reste échoué en bas de page après consultation. */''}
       <button class="btn small fiche-retour" style="margin-bottom:12px" onclick="fermerFiche('player-detail-slot','joueurs-liste')">← Retour à la liste</button>
       <button class="fiche-fermer" aria-label="Fermer la fiche" title="Fermer" onclick="fermerFiche('player-detail-slot','joueurs-liste')">✕</button>
-      <div class="between"><h2>${esc(c.email)}</h2><div class="hstack">${c.banned?tag('r','Banni'):tag('g','Actif')}${c.is_analytics_excluded?tag('n','Exclu des analytics'):''}</div></div>
+      <div class="between"><h2>${esc(ident.pseudo||c.email)}</h2><div class="hstack">${c.banned?tag('r','Banni'):tag('g','Actif')}${c.is_analytics_excluded?tag('n','Exclu des analytics'):''}</div></div>
+      <div style="margin-bottom:4px">${ident.nom&&ident.nom!==ident.pseudo?esc(ident.nom)+' · ':''}${ident.pseudo?esc(c.email):''}</div>
       <div class="faint" style="margin-bottom:14px">UID : ${c.user_id} · Créé le ${fmtDate(c.created_at)} · Dernière connexion ${fmtRel(c.last_sign_in_at)}${c.is_analytics_excluded?' · Motif exclusion : '+esc(c.analytics_exclusion_reason||'—'):''}</div>
+
+      <div class="section-title">Challenges</div>
+      <div id="ficheChallenges">${challengesHTML(ident)}</div>
 
       <div class="section-title">Ligues</div>
       <table><thead><tr><th>Ligue</th><th>Statut</th><th>Capital</th><th>Points</th></tr></thead>
