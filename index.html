@@ -688,6 +688,14 @@ function joueurHTML(i, email){ const p=(i&&i.pseudo)||'', sous=x=>`<span class="
   return p ? esc(p)+(i.nom && i.nom!==p ? sous(i.nom) : '')+sous(email||'') : esc(email)+(i&&i.nom ? sous(i.nom) : ''); }
 function chNomFr(n){ const m=/^(.+) · (January challenge)$/.exec(n||''); return m ? m[1] : (n||'?'); }
 function challengesHTML(i){ const l=((i&&i.challenges)||[]); return l.length ? l.map(c=>`<div>🏆 ${esc(chNomFr(c.nom))}${c.fini?' <span class="faint">(terminé)</span>':''}</div>`).join('') : '<span class="faint">Aucun</span>'; }
+/* ⟦ADMIN-PARRAIN⟧ 01/01/2027 (Hervé) — qui a invité ce joueur, et qui ce joueur a invité (serveur d'avant : tiret) */
+function invitationHTML(i){ if(!i || i.parrain===undefined) return '<span class="faint">—</span>'; const f=i.filleuls||[];
+  return `<div>${i.parrain?esc(i.parrain):'<span class="faint">Personne</span>'}</div>`+(f.length?`<div class="faint" style="font-size:12.5px;overflow-wrap:anywhere">A invité ${f.length} : ${f.slice(0,5).map(esc).join(', ')}${f.length>5?'…':''}</div>`:''); }
+/* ⟦ADMIN-NIVEAU⟧ 01/01/2027 (Hervé : « savoir si gros joueur ou non ») — d'après ce qui a été JOUÉ les 7 derniers jours (Rush Réel, Rush Fictif, journées de Ligues) */
+function niveauJoueur(j){ if(!j) return '<span class="faint">—</span>'; const v7=(+j.reel7||0)+(+j.ligues7||0);
+  return +j.jours7>=4 || v7>=8 ? '🔥 Gros joueur' : +j.jours7>=2 ? '👍 Régulier' : +j.jours7>=1 ? '🌱 Un peu' : (+j.reel||0)+(+j.fictif||0)+(+j.ligues||0)>0 ? "💤 À l'arrêt" : '<span class="faint">Jamais joué</span>'; }
+function jeuDetail(j, s){ return [['reel','Réel'],['fictif','Fictif'],['ligues','Ligues']].filter(x=>+j[x[0]+s]>0).map(x=>(+j[x[0]+s])+' '+x[1]).join(' · '); }
+function niveauHTML(j){ const d=j?jeuDetail(j,'7'):''; return `<div style="white-space:nowrap">${niveauJoueur(j)}</div>${d?`<div class="faint" style="font-size:12.5px">${d}</div>`:''}`; }
 async function renderJoueurs(){
   loadingMain();
   const [res, rsj] = await Promise.all([ rpc('admin_bo_players_search', {p_query: joueursQuery||null, p_page: joueursPage, p_page_size: 25}), chargerRushSante(7) ]);
@@ -723,10 +731,12 @@ async function renderJoueurs(){
              dans la métadonnée `name` du compte, qui garde le nom de création — un compte créé par
              une personne et utilisé par une autre y porte encore le nom du créateur. Le back-office
              a toujours eu raison de s'appuyer sur l'EMAIL. */''}
-      <table><thead><tr><th>Joueur</th><th>Challenge</th><th>Rush</th><th>Ligue(s)</th><th>Plateforme</th><th>Version</th><th>Build</th><th>Dernière activité</th><th>Dernière connexion</th><th>Statut</th></tr></thead>
+      <table><thead><tr><th>Joueur</th><th>Activité (7 j)</th><th>Invité par</th><th>Challenge</th><th>Rush</th><th>Ligue(s)</th><th>Plateforme</th><th>Version</th><th>Build</th><th>Dernière activité</th><th>Dernière connexion</th><th>Statut</th></tr></thead>
       <tbody>${res.rows.length? res.rows.map(r=>`
         <tr class="clickable" tabindex="0" role="button" aria-label="Ouvrir la fiche de ${esc(r.email)}" onclick="openPlayer('${r.user_id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPlayer('${r.user_id}');}" title="Ouvrir la fiche détaillée">
           <td><span class="lien-fiche">${joueurHTML(ID[r.user_id], r.email)}</span></td>
+          <td data-label="Activité (7 j)"><div>${niveauHTML((ID[r.user_id]||{}).jeu)}</div></td>
+          <td data-label="Invité par"><div>${invitationHTML(ID[r.user_id])}</div></td>
           <td data-label="Challenge"><div>${ID[r.user_id]?challengesHTML(ID[r.user_id]):'<span class="faint">—</span>'}</div></td>
           <td data-label="Rush">${RJ[r.user_id] ? `${rushDivLabel(RJ[r.user_id].division)} · ${fmtRel(RJ[r.user_id].dernier_pari)}` : '<span class="faint">—</span>'}</td>
           <td data-label="Ligue(s)">${ligueActivesCell(r.ligues)}</td>
@@ -736,9 +746,10 @@ async function renderJoueurs(){
           <td data-label="Dernière activité">${fmtRel(r.last_active_at)}</td>
           <td data-label="Dernière connexion">${fmtRel(r.last_sign_in_at)}</td>
           <td data-label="Statut">${r.banned? tag('r','Banni') : tag('g','Actif')}</td>
-        </tr>`).join('') : `<tr><td colspan="10"><div class="empty">Aucun compte ne correspond.</div></td></tr>`}
+        </tr>`).join('') : `<tr><td colspan="12"><div class="empty">Aucun compte ne correspond.</div></td></tr>`}
       </tbody></table>
       <div class="faint" style="margin:10px 0 4px">
+        <b>Activité (7 j)</b> : duels Rush et journées de Ligues joués ces 7 derniers jours. 🔥 au moins 4 jours joués, ou 8 duels Réel / journées de Ligues ; 👍 2 ou 3 jours ; 🌱 1 jour ; 💤 a joué avant, plus maintenant.<br>
         <b>Dernière connexion</b> : dernière authentification Supabase. Une session reste ouverte plusieurs
         jours — un compte peut donc utiliser Tactizo longtemps après cette date, sans jamais se reconnecter.<br>
         <b>Dernière activité</b> : dernière utilisation réelle de l'application, horodatée par le serveur à
@@ -964,6 +975,12 @@ async function openPlayer(userId){
       <div class="between"><h2>${esc(ident.pseudo||c.email)}</h2><div class="hstack">${c.banned?tag('r','Banni'):tag('g','Actif')}${c.is_analytics_excluded?tag('n','Exclu des analytics'):''}</div></div>
       <div style="margin-bottom:4px">${ident.nom&&ident.nom!==ident.pseudo?esc(ident.nom)+' · ':''}${ident.pseudo?esc(c.email):''}</div>
       <div class="faint" style="margin-bottom:14px">UID : ${c.user_id} · Créé le ${fmtDate(c.created_at)} · Dernière connexion ${fmtRel(c.last_sign_in_at)}${c.is_analytics_excluded?' · Motif exclusion : '+esc(c.analytics_exclusion_reason||'—'):''}</div>
+
+      ${ident.jeu?`<div class="section-title">Activité de jeu</div>
+      <div id="ficheJeu"><div><b>${niveauJoueur(ident.jeu)}</b></div><div>7 derniers jours : ${jeuDetail(ident.jeu,'7')||'rien'}${+ident.jeu.jours7>0?` · ${Math.min(7,ident.jeu.jours7)} jour(s) joué(s)`:''}</div><div>Depuis le début : ${jeuDetail(ident.jeu,'')||'rien'}</div></div>`:''}
+
+      <div class="section-title">Invitations</div>
+      <div id="ficheInvitations"><div>Invité par : <b>${ident.parrain?esc(ident.parrain):'personne'}</b></div><div>A invité : <b>${(ident.filleuls||[]).length||'personne'}</b>${(ident.filleuls||[]).length?' ('+ident.filleuls.map(esc).join(', ')+')':''}</div></div>
 
       <div class="section-title">Challenges</div>
       <div id="ficheChallenges">${challengesHTML(ident)}</div>
