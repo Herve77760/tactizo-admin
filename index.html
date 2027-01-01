@@ -689,6 +689,27 @@ function joueurHTML(i, email){ const p=(i&&i.pseudo)||'', sous=x=>`<span class="
 function chNomFr(n){ const m=/^(.+) · (January challenge)$/.exec(n||''); return m ? m[1] : (n||'?'); }
 function challengesHTML(i){ const l=((i&&i.challenges)||[]); return l.length ? l.map(c=>`<div>🏆 ${esc(chNomFr(c.nom))}${c.fini?' <span class="faint">(terminé)</span>':''}</div>`).join('') : '<span class="faint">Aucun</span>'; }
 /* ⟦ADMIN-PARRAIN⟧ 01/01/2027 (Hervé) — qui a invité ce joueur, et qui ce joueur a invité (serveur d'avant : tiret) */
+/* ⟦ADMIN-ACTIONS⟧ 01/01/2027 (Hervé : « savoir ce qu'il a fait ») : dernières actions déjà enregistrées par le jeu (admin_bo_joueur_actions ; absente →
+   rien). Ni durée, ni pages consultées : elles ne sont pas enregistrées. Heure de Paris, regroupé par jour. */
+async function chargerActions(id){ try{ return await rpc('admin_bo_joueur_actions', {p_user_id:id}); }catch(e){ return null; } }
+const NOTIF_LIB={resultat_pret:'Résultat prêt',debut:'Ton match commence',palmares:'Palmarès du mois',r1:'Relance (3 jours sans jouer)',r2:'Relance (10 jours sans jouer)',decouverte:'Découvre Rush',affiche:'Grosse affiche du jour',bilan:'Bilan de la semaine',rival:'Un rival te dépasse',defi:'Défi reçu',defi_direct:'Défi direct',defis_lundi:'Défis de la semaine',chambrage:'Chambrage reçu',chambrage_rep:'Réponse à un chambrage',challenge_offre:'Annonce du challenge',challenge_fin:'Fin du challenge',combine_bon:'Combiné en bonne voie',nouveau_compte:'Nouveau compte (admin)',results:'Résultats de Ligue',fixtures_select:'Ligue : choisis tes matchs',pronos_avail:'Ligue : pronostics ouverts',pronos_h2:'Ligue : plus que 2 h',treve_open:'Ligue : trêve ouverte',treve_h2:'Ligue : trêve, plus que 2 h',treve_done:'Ligue : trêve terminée'};
+function actionLigne(a){ const m={reel:'Rush Réel',fictif:'Rush Fictif',ligue:'Ligue'}[a.m], sm=m?` <span class="faint">(${m})</span>`:'';
+  if(a.t==='notif') return `<span class="faint">🔔 Notification envoyée : ${esc(NOTIF_LIB[a.d]||a.d||'')}</span>`;
+  if(a.t==='pari') return `⚡ <b>Pari</b> : ${esc(a.d||'')}${sm}`;
+  if(a.t==='decouvert') return `👁️ <b>Résultat découvert</b> : ${esc(a.d||'')}${sm}`;
+  if(a.t==='challenge') return `🏆 <b>Challenge rejoint</b> : ${esc(a.d||'')}`;
+  return esc(a.t||''); }
+function actionsHTML(x){ if(!x) return '';
+  const L=x.actions||[], o=x.ouverture?new Date(x.ouverture).getTime():0, P={timeZone:'Europe/Paris'}, h=t=>new Date(t).toLocaleTimeString('fr-FR',{...P,hour:'2-digit',minute:'2-digit'}), j=t=>new Date(t).toLocaleDateString('fr-FR',{...P,weekday:'long',day:'numeric',month:'long'});
+  const apres=o?L.filter(a=>a.t!=='notif' && new Date(a.le).getTime()>=o-120000):[], n=k=>apres.filter(a=>a.t===k).length, s=(v,u)=>v+' '+u+(v>1?'s':'');
+  const bilan=[n('pari')&&'⚡ '+s(n('pari'),'pari'), n('decouvert')&&'👁️ '+(n('decouvert')>1?n('decouvert')+' résultats découverts':'1 résultat découvert'), n('challenge')&&'🏆 challenge rejoint'].filter(Boolean).join(' · ');
+  const avant=o?L.find(a=>a.t==='notif' && new Date(a.le).getTime()<=o && new Date(a.le).getTime()>o-3600000):null, mn=avant?Math.max(1,Math.round((o-new Date(avant.le).getTime())/60000)):0;
+  let jour=''; const lignes=L.slice(0,25).map(a=>{ const d=j(a.le), t=d!==jour?`<div style="margin-top:8px;font-weight:600">${d}</div>`:''; jour=d; return `${t}<div style="overflow-wrap:anywhere"><span class="faint">${h(a.le)}</span> ${actionLigne(a)}</div>`; }).join('');
+  return `<div class="section-title">Dernières actions</div><div id="ficheActions">
+    <div><b>Dernière ouverture : ${o?j(o)+' à '+h(o):'jamais mesurée'}</b></div>
+    ${o?`<div id="ficheBilan">${bilan||'👀 A seulement regardé (ni pari, ni résultat découvert)'}</div>`:''}
+    ${avant?`<div id="ficheNotif">🔔 Ouverte ${mn} min après la notification « ${esc(NOTIF_LIB[avant.d]||avant.d||'')} »</div>`:''}
+    ${lignes?`<details style="margin-top:6px"><summary style="cursor:pointer">Voir le détail des 14 derniers jours</summary>${lignes}${L.length>25?'<div class="faint" style="margin-top:6px">Les 25 plus récentes.</div>':''}</details>`:'<div class="faint">Aucune action sur les 14 derniers jours.</div>'}</div>`; }
 function invitationHTML(i){ if(!i || i.parrain===undefined) return '<span class="faint">—</span>'; const f=i.filleuls||[];
   return `<div>${i.parrain?esc(i.parrain):'<span class="faint">Personne</span>'}</div>`+(f.length?`<div class="faint" style="font-size:12.5px;overflow-wrap:anywhere">A invité ${f.length} : ${f.slice(0,5).map(esc).join(', ')}${f.length>5?'…':''}</div>`:''); }
 /* ⟦ADMIN-NIVEAU⟧ 01/01/2027 (Hervé : « savoir si gros joueur ou non ») — d'après ce qui a été JOUÉ les 7 derniers jours (Rush Réel, Rush Fictif, journées de Ligues) */
@@ -954,7 +975,7 @@ document.addEventListener('keydown', e=>{
 async function openPlayer(userId){
   const slot = document.getElementById('player-detail-slot');
   slot.innerHTML = `<div class="empty"><span class="spinner"></span> Chargement de la fiche…</div>`;
-  let d; const idP = chargerIdentites([userId]);
+  let d; const idP = chargerIdentites([userId]), acP = chargerActions(userId);
   // ⚠️ UNE ERREUR DOIT SE VOIR, ELLE AUSSI. Sans ce try, une RPC en échec laissait le spinner
   // tourner indéfiniment, sept écrans plus bas — indiscernable d'un clic qui n'a rien fait.
   try{ d = await rpc('admin_bo_player_detail', {p_user_id:userId}); }
@@ -965,7 +986,7 @@ async function openPlayer(userId){
       <div class="err-msg" style="margin-top:10px">Impossible de charger cette fiche : ${esc(e && e.message ? e.message : String(e))}</div></div>`;
     ouvrirFiche(slot,'player-detail-slot','joueurs-liste'); return;
   }
-  const c = d.compte, ident = (await idP)[userId] || {};
+  const c = d.compte, ident = (await idP)[userId] || {}, actions = await acP;
   slot.innerHTML = `
     <div class="card" style="margin-top:16px">
       ${/* Bouton EN TÊTE de fiche : sur mobile, la fiche s'ouvre en bas d'une très longue liste —
@@ -978,6 +999,8 @@ async function openPlayer(userId){
 
       ${ident.jeu?`<div class="section-title">Activité de jeu</div>
       <div id="ficheJeu"><div><b>${niveauJoueur(ident.jeu)}</b></div><div>7 derniers jours : ${jeuDetail(ident.jeu,'7')||'rien'}${+ident.jeu.jours7>0?` · ${Math.min(7,ident.jeu.jours7)} jour(s) joué(s)`:''}</div><div>Depuis le début : ${jeuDetail(ident.jeu,'')||'rien'}</div></div>`:''}
+
+      ${actionsHTML(actions)}
 
       <div class="section-title">Invitations</div>
       <div id="ficheInvitations"><div>Invité par : <b>${ident.parrain?esc(ident.parrain):'personne'}</b></div><div>A invité : <b>${(ident.filleuls||[]).length||'personne'}</b>${(ident.filleuls||[]).length?' ('+ident.filleuls.map(esc).join(', ')+')':''}</div></div>
